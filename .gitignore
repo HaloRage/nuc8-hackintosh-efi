@@ -3,4 +3,7 @@
 .Spotlight-V100
 .Trashes
 *.bak
+*.bak-*
+oldConfig.plist
+config.plist.bak-*
 *.orig

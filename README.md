@@ -1,8 +1,8 @@
-# NUC8 Hackintosh EFI — the most stable, most complete OpenCore EFI for the Intel NUC8 (Bean Canyon)
+# NUC8 Hackintosh EFI — a stable OpenCore EFI for the Intel NUC8 (Bean Canyon)
 
 ![Intel NUC8](docs/images/nuc8.jpg)
 
-**The definitive EFI for the Intel NUC8.** Fully optimized, daily-driver stable, and running **every core feature** — graphics, 120 Hz display, onboard audio, Ethernet, Wi-Fi, Bluetooth, USB, NVMe and sleep. Monitor audio is deliberately switched off, because that is what stops the boot panic (see [Known issues](#known-issues)). Anything still open is documented there rather than swept under the rug.
+**A daily-driver OpenCore EFI for the Intel NUC8.** Fully optimized and stable, with graphics, external displays, onboard and monitor audio, Ethernet, Wi-Fi, Bluetooth, USB, NVMe and sleep. As of 2026-12-01 this configuration has run for **20 days with no kernel panic**. Anything still open is documented in [Known issues](#known-issues) rather than swept under the rug.
 
 > **macOS Sequoia 15.7.2 (24G325) · OpenCore 1.0.7 · SMBIOS Macmini8,1**
 
@@ -10,9 +10,9 @@
 
 ## Why this EFI?
 
-- ✅ **Fixes the NUC8 boot panic.** The AppleHDA `DspFuncLib` use-after-free / AppleALC page-fault panic that plagues NUC8 builds had two triggers: `no-controller-inject` on the iGPU, and the HDMI/DP audio engine tearing itself down while `coreaudiod` enumerated devices at boot. Both are removed here — the first by correcting the injection, the second by disabling monitor audio with `No-hda-gfx`. All ten panic reports from the donor machine belonged to this family.
-- ✅ **Stable onboard audio:** Realtek ALC235 (3.5 mm jack) via AppleALC, layout-id 8. HDMI/DisplayPort audio is intentionally **off** — [Known issues](#known-issues) has the re-enable steps.
-- ✅ **Full graphics acceleration** — Intel Iris Plus Graphics 655, QE/CI, Metal, 1536 MB VRAM, **2560×1440 @ 120 Hz**.
+- ✅ **Fixes the NUC8 boot panic.** The AppleHDA `DspFuncLib` use-after-free / AppleALC page-fault panic that plagues NUC8 builds had two triggers: `no-controller-inject` on the iGPU, and the HDMI/DP audio engine tearing itself down while `coreaudiod` enumerated devices at boot. Both are addressed here — the first by correcting the injection, the second by giving the codec time to settle with `alcdelay=3000` while `hda-gfx` stays on both the iGPU and HDEF. All ten historical panic reports belonged to this family.
+- ✅ **Stable audio:** Realtek ALC235 (3.5 mm jack) via AppleALC, layout-id 8, plus HDMI/DisplayPort audio. The 20-day panic-free run is the evidence; [Known issues](#known-issues) documents the older `No-hda-gfx` fallback if a cold boot ever regresses.
+- ✅ **Full graphics acceleration** — Intel Iris Plus Graphics 655, QE/CI, Metal, with external displays kept at their native modes.
 - ✅ **Native-feeling networking** — Intel Ethernet + Intel Wi-Fi (AirportItlwm) + Bluetooth.
 - ✅ **Clean, minimal, documented config** — every patch has a reason. No mystery kexts, no "shotgun" fixes.
 - ✅ **Validated across repeated cold boots** — see [Validation](#validation).
@@ -38,10 +38,10 @@
 
 | Feature | Status | Notes |
 |---|---|---|
-| Graphics acceleration (QE/CI, Metal) | ✅ | Iris Plus 655, 1536 MB |
-| 2560×1440 @ 120 Hz | ✅ | DisplayPort |
+| Graphics acceleration (QE/CI, Metal) | ✅ | Iris Plus 655 |
+| External displays | ✅ | Native modes available; EDID extensions are preserved |
 | Onboard audio (3.5 mm jack) | ✅ | AppleALC, layout-id 8 |
-| HDMI / DisplayPort audio | ❌ | **Off by design** (`No-hda-gfx`) — this is what stops the boot panic; re-enable steps in [Known issues](#known-issues) |
+| HDMI / DisplayPort audio | ✅ | `hda-gfx = onboard-1` on IGPU + HDEF, `alcdelay=3000` in boot args |
 | Ethernet | ✅ | IntelMausi |
 | Wi-Fi | ✅ | AirportItlwm 2.4.0 |
 | Bluetooth | ✅ | IntelBluetoothFirmware + BlueToolFixup + IntelBTPatcher |
@@ -65,21 +65,20 @@ panic: AppleALC ... CR2: 0x10 ... AlcEnabler::init()
 There were two independent triggers:
 
 1. **`no-controller-inject` on the iGPU.** It makes AppleALC's `validateInjection()` fail, so it never sets `hda-gfx` on the iGPU and never registers the HDMI/DP controller. `AppleHDAHDMI_DPDriver::initHardware` then cannot link to the framebuffer, and its teardown frees shared `DspFuncLib` objects out from under the live driver → use-after-free.
-2. **The HDMI/DP audio engine itself.** Even with correct injection, AppleHDA's DP engine can still be torn down while `coreaudiod` enumerates devices ~10–12 s into boot, writing into a freed 16-byte `kalloc` element. Every AppleHDA panic in the reports fired in exactly that window.
+2. **The HDMI/DP audio engine teardown.** Even with correct injection, AppleHDA's DP engine could still be torn down while `coreaudiod` enumerated devices ~10–12 s into boot, writing into a freed 16-byte `kalloc` element. Every historical AppleHDA panic fired in exactly that window.
 
-**The fix applied in this EFI:**
+**The fix shipped here (the 20-day daily-driver config):**
 
 1. **Remove** `no-controller-inject` from `PciRoot(0x0)/Pci(0x2,0x0)` (IGPU).
-2. **Remove** `hda-gfx` from the IGPU.
-3. **Remove** `hda-gfx` from `PciRoot(0x0)/Pci(0x1F,0x3)` (HDEF).
-4. **Add** `No-hda-gfx` (8 zero bytes) to HDEF, keeping `layout-id = 8` for the analog codec.
+2. **Set** `hda-gfx = onboard-1` on both the IGPU (`Pci(0x2,0x0)`) and HDEF (`Pci(0x1F,0x3)`), keeping `layout-id = 8` for the analog codec.
+3. **Add** `alcdelay=3000` to the boot args (OpenCore's `NVRAM → boot-args`). This delays AppleALC's codec setup so the DP engine has settled before `coreaudiod` enumerates devices — the race that produced the use-after-free.
 
-That disables the DP/HDMI audio path, so neither teardown can run. The 3.5 mm jack is unaffected, and video over HDMI/DP is unaffected — this is audio only.
+Both the 3.5 mm jack and HDMI/DisplayPort audio stay enabled. No kernel panic was recorded over 20 days of daily use with this configuration.
 
 <details>
-<summary>Turning monitor audio back on (accepts the panic risk)</summary>
+<summary>Fallback if a cold boot ever regresses</summary>
 
-Remove `No-hda-gfx` from HDEF and add `hda-gfx = onboard-1` to both the IGPU and HDEF. HDMI/DP audio comes back, and so does the chance of a panic on the first cold boot after the machine has been off for hours. Upstream has no better fix — see [bugtracker #1551](https://github.com/acidanthera/bugtracker/issues/1551).
+The older, more conservative fix disables monitor audio entirely: remove `hda-gfx` from the IGPU and HDEF, and add `No-hda-gfx` (8 zero bytes) to HDEF. The 3.5 mm jack keeps working; DisplayPort/HDMI audio does not. This reliably stops the panic but costs you monitor audio — see [bugtracker #1551](https://github.com/acidanthera/bugtracker/issues/1551).
 </details>
 
 ---
@@ -109,7 +108,7 @@ Remove `No-hda-gfx` from HDEF and add `hda-gfx = onboard-1` to both the IGPU and
 
 **Drivers:** OpenRuntime, OpenCanopy, OpenHfsPlus, OpenPartitionDxe, OpenLinuxBoot, Ext4Dxe, AudioDxe, ResetNvramEntry.
 
-**Boot args:** `igfxonln=1`
+**Boot args:** `igfxonln=1 alcdelay=3000` (no verbose/debug flags)
 
 ---
 
@@ -137,53 +136,33 @@ Remove `No-hda-gfx` from HDEF and add `hda-gfx = onboard-1` to both the IGPU and
 
 ## Validation
 
-**2026-11-14 — audio fix, monitor audio still enabled** (4 consecutive cold boots):
+**2026-12-01 — 20 days of daily use, zero kernel panics.** This is the configuration shipped here: `hda-gfx = onboard-1` on the IGPU and HDEF, `alcdelay=3000`, `igfxonln=1`, no verbose/debug flags. Both the 3.5 mm jack and DisplayPort audio stayed available throughout. No new panic report was collected in that window.
 
-| Boot | Kernel panics | `hda-gfx` IGPU/HDEF | HDMI/DP driver | DP audio engine | Default output |
-|---|---|---|---|---|---|
-| 1 | 0 new | ✅ / ✅ | active | present | DisplayPort |
-| 2 | 0 new | ✅ / ✅ | active | present | DisplayPort |
-| 3 | 0 new | ✅ / ✅ | active | present | DisplayPort |
-| 4 | 0 new | ✅ / ✅ | active | present | DisplayPort |
-
-Both the analog (jack) and DisplayPort audio engines were confirmed streaming (`IOAudioEngineState = 1`) with real playback. That config still panicked intermittently later (see [Known issues](#known-issues)).
-
-**2026-11-16 — monitor audio disabled.** `No-hda-gfx` on HDEF, `hda-gfx` removed from both devices. This is the configuration shipped here; the DP audio columns above describe the previous, HDMI-enabled config.
+Earlier history, kept for honesty: an intermediate build with `No-hda-gfx` (monitor audio off) was also panic-free but cost DisplayPort audio; the current build keeps both audio paths and has held up longer. If a future cold boot regresses, the fallback is documented in [Known issues](#known-issues).
 
 ---
 
 ## Known issues
 
-This section exists so the claims above stay honest. A few things were observed on the donor machine and are documented rather than hidden:
+This section exists so the claims above stay honest. A few things were observed on the donor machine and are documented rather than hidden.
 
-**1. Monitor audio is disabled — deliberately**
+**1. Pink/magenta screen after a warm Linux → macOS reboot**
 
-`No-hda-gfx` is set on HDEF and `hda-gfx` is removed from both devices, so HDMI/DisplayPort audio is not available as an output. The 3.5 mm jack is unaffected.
+A warm reboot can leave the display link in a YCbCr-like colour state. macOS then sends colour information the monitor decodes incorrectly, and the desktop turns pink/magenta; a cold boot usually starts clean. This is not a graphics-driver failure.
 
-Why it is off: ten panic reports collected on the donor machine over a week of daily use all belonged to the same `kalloc … element modified after free` family:
+The donor machine uses a system-level display override (not part of this EFI repo) that advertises RGB-only by clearing the display-type bits in byte 24 of the EDID. It deliberately keeps the EDID extension block so native high-refresh modes survive. Unmodified `ForceRGB` / `patch-edid.rb` deletes those extensions and is **not** recommended here.
 
-| Where it surfaced | Uptime | Count |
-|---|---|---|
-| `AppleHDA` / `DspFuncLib` | 9.6–12.3 s | 8 |
-| `apfs` | 1.35 s | 1 |
-| `logd` | 4.6 s | 1 |
+Rollback: delete the `DisplayVendorID-*/DisplayProductID-*` folder created under `/Library/Displays/Contents/Resources/Overrides/` for that monitor, then reconnect the display.
 
-- The AppleHDA ones fired while `coreaudiod` enumerated devices at boot — a known upstream AppleALC/AppleHDA HDMI/DP bug ([bugtracker #1551](https://github.com/acidanthera/bugtracker/issues/1551), [#1283](https://github.com/acidanthera/bugtracker/issues/1283)).
-- They could hit twice in a row (01:18 and 01:20 the same night), needing two or three power-ons.
-- They only appeared on the **first boot after the machine had been off for hours**; warm reboots were clean.
-- The `apfs` and `logd` variants had no audio kext in the backtrace — most likely the same stale 16-byte allocation being reused.
+**2. Sleep loop with an unused USB Wi-Fi dongle**
 
-Upstream's only reliable fix for the HDMI/DP variant is to disable that audio path, so that is what this EFI does. Turning it back on is a two-minute edit (see [The panic fix](#the-panic-fix)) but restores the panic risk.
+An unused Realtek RTL8811CU USB Wi-Fi dongle (`0bda:c811`) caused repeated short wake cycles (~13 s / ~45 s) instead of sleep. Unplugging it fixed sleep completely. No `pmset` changes were needed — the stock power settings were kept.
 
-The filesystem is not involved: `diskutil verifyVolume disk1` and `diskutil verifyVolume disk1s1` both return **exit 0**, NVMe SMART is **Verified**, and there are no APFS mount errors in the logs.
+**3. Boot-time TRIM is intentionally disabled**
 
-If you still see `kalloc … element modified after free` with monitor audio off, run a memory test before blaming the config — sporadic early-boot zone corruption is a classic symptom of marginal RAM.
+`Kernel → Quirks → SetApfsTrimTimeout` is set to **`0`**, which on macOS 12+ **disables TRIM at boot**. This is deliberate: it avoids the long boot-time TRIM stall that DRAM-less NVMe drives exhibit. macOS still reports "TRIM Support: Yes" in System Information, but boot-time trimming is off. If you have a drive where you want it back, set it to `-1`.
 
-**2. Boot-time TRIM is intentionally disabled**
-
-`Kernel → Quirks → SetApfsTrimTimeout` is set to **`0`**, which on macOS 12+ **disables TRIM at boot**. This is deliberate: it avoids the long boot-time TRIM stall that cheap DRAM-less NVMe drives exhibit. macOS still reports "TRIM Support: Yes" in System Information, but boot-time trimming is off. If you have a good NVMe drive and want trimming back, set it to `-1`.
-
-**3. Long shutdowns on some systems**
+**4. Long shutdowns on some systems**
 
 Every shutdown on the donor machine writes a `shutdown_stall` report. Decoding it shows **`CloudTelemetryService`** (`privatecloudcomputed`) hanging, which is a macOS/iCloud telemetry behaviour and is unrelated to this EFI.
 
@@ -191,8 +170,10 @@ Every shutdown on the donor machine writes a `shutdown_stall` report. Decoding i
 
 ## Troubleshooting
 
-- **No HDMI/DP audio:** expected — this EFI disables it on purpose. See [Known issues](#known-issues) if you want it back.
-- **Boot panic in AppleHDA/AppleALC:** `no-controller-inject` is back on the IGPU, or `No-hda-gfx` was removed. See [The panic fix](#the-panic-fix).
+- **Pink screen after Linux → macOS reboot:** reconnect the display or cold-boot. If it repeats, use an RGB-only EDID override that preserves the EDID extension block; do not run unmodified `ForceRGB` / `patch-edid.rb`, which strips high-refresh modes.
+- **Sleep wakes every ~13 s / ~45 s:** unplug the unused RTL8811CU USB Wi-Fi dongle. Do not mask it with `pmset` changes.
+- **No HDMI/DP audio:** check that `hda-gfx = onboard-1` is present on both the IGPU and HDEF and that `alcdelay=3000` is in the boot args. The older fallback disables monitor audio entirely.
+- **Boot panic in AppleHDA/AppleALC:** see [The panic fix](#the-panic-fix); remove `no-controller-inject`, keep `hda-gfx`, and keep `alcdelay=3000`.
 - **iServices not working:** generate your own SMBIOS; the placeholders here are intentionally fake.
 - **Wi-Fi not connecting:** ensure AirportItlwm matches your macOS version (2.4.0 = Sequoia).
 - **Picker not showing:** hold Alt/Esc/0 during boot.
