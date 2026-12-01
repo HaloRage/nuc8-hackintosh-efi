@@ -91,7 +91,7 @@ The older, more conservative fix disables monitor audio entirely: remove `hda-gf
 | VirtualSMC | 1.3.8 | SMC emulation |
 | SMCProcessor | 1.3.8 | CPU sensors |
 | SMCSuperIO | 1.3.8 | Fan/IO sensors |
-| AppleALC | 1.9.8 | Audio (ALC235 analog) |
+| AppleALC | 1.9.8 | Audio (ALC235 analog), patched with NUC8 wake verbs |
 | WhateverGreen | 1.7.1 | Graphics / framebuffer |
 | AirportItlwm | 2.4.0 | Intel Wi-Fi |
 | IntelBluetoothFirmware | 2.5.0 | Intel Bluetooth |
@@ -158,11 +158,15 @@ Rollback: delete the `DisplayVendorID-*/DisplayProductID-*` folder created under
 
 An unused Realtek RTL8811CU USB Wi-Fi dongle (`0bda:c811`) caused repeated short wake cycles (~13 s / ~45 s) instead of sleep. Unplugging it fixed sleep completely. No `pmset` changes were needed — the stock power settings were kept.
 
-**3. Boot-time TRIM is intentionally disabled**
+**3. Hum/crackle from the headphone jack after wake**
+
+The ALC235 `layout-id 8` entry sets `WakeVerbReinit = true`, but older AppleALC resources shipped with an empty `WakeConfigData`. After sleep, the combo-jack COEF registers and headphone EAPD could be left in a bad state, producing hum/crackle — and with a TRRS headset, phase-cancelled vocals or L/R crosstalk. This EFI patches AppleALC's `HDAConfigDefault` entry with the verified CTIA COEF + EAPD wake verbs, so the codec is reinitialised on every wake. No extra kext or background daemon is needed. Reboot once after updating the EFI to load the patched kext.
+
+**4. Boot-time TRIM is intentionally disabled**
 
 `Kernel → Quirks → SetApfsTrimTimeout` is set to **`0`**, which on macOS 12+ **disables TRIM at boot**. This is deliberate: it avoids the long boot-time TRIM stall that DRAM-less NVMe drives exhibit. macOS still reports "TRIM Support: Yes" in System Information, but boot-time trimming is off. If you have a drive where you want it back, set it to `-1`.
 
-**4. Long shutdowns on some systems**
+**5. Long shutdowns on some systems**
 
 Every shutdown on the donor machine writes a `shutdown_stall` report. Decoding it shows **`CloudTelemetryService`** (`privatecloudcomputed`) hanging, which is a macOS/iCloud telemetry behaviour and is unrelated to this EFI.
 
@@ -172,6 +176,7 @@ Every shutdown on the donor machine writes a `shutdown_stall` report. Decoding i
 
 - **Pink screen after Linux → macOS reboot:** reconnect the display or cold-boot. If it repeats, use an RGB-only EDID override that preserves the EDID extension block; do not run unmodified `ForceRGB` / `patch-edid.rb`, which strips high-refresh modes.
 - **Sleep wakes every ~13 s / ~45 s:** unplug the unused RTL8811CU USB Wi-Fi dongle. Do not mask it with `pmset` changes.
+- **Hum/crackle from the headphone jack after wake:** make sure the patched `AppleALC.kext` from this repo is installed, then reboot once. It now carries the CTIA COEF + EAPD wake verbs for `layout-id 8`.
 - **No HDMI/DP audio:** check that `hda-gfx = onboard-1` is present on both the IGPU and HDEF and that `alcdelay=3000` is in the boot args. The older fallback disables monitor audio entirely.
 - **Boot panic in AppleHDA/AppleALC:** see [The panic fix](#the-panic-fix); remove `no-controller-inject`, keep `hda-gfx`, and keep `alcdelay=3000`.
 - **iServices not working:** generate your own SMBIOS; the placeholders here are intentionally fake.
