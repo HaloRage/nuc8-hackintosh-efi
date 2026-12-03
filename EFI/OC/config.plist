@@ -1020,7 +1020,7 @@
 				AAAAAAAAAAAAAAAAAAA=
 				</data>
 				<key>boot-args</key>
-				<string>igfxonln=1 alcdelay=3000</string>
+				<string>igfxonln=1 alcdelay=9998</string>
 				<key>csr-active-config</key>
 				<data>
 				AAAAAA==
