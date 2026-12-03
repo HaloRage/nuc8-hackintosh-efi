@@ -11,7 +11,7 @@
 ## Why this EFI?
 
 - ✅ **Fixes the NUC8 boot panic.** The AppleHDA `DspFuncLib` use-after-free / AppleALC page-fault panic that plagues NUC8 builds had two triggers: `no-controller-inject` on the iGPU, and the HDMI/DP audio engine tearing itself down while `coreaudiod` enumerated devices at boot. Both are addressed here — the first by correcting the injection, the second by giving the codec time to settle with `alcdelay=3000` while `hda-gfx` stays on both the iGPU and HDEF. All ten historical panic reports belonged to this family.
-- ✅ **Stable audio:** Realtek ALC235 (3.5 mm jack) via AppleALC, layout-id 8, plus HDMI/DisplayPort audio. The 20-day panic-free run is the evidence; [Known issues](#known-issues) documents the older `No-hda-gfx` fallback if a cold boot ever regresses.
+- ✅ **Stable audio:** Realtek ALC235 (3.5 mm jack) via AppleALC, layout-id 8, plus HDMI/DisplayPort audio. The 20-day panic-free run is the baseline; [Validation](#validation) documents a temporary wake-verb patch that was reverted after it regressed, and [Known issues](#known-issues) has the older `No-hda-gfx` fallback.
 - ✅ **Full graphics acceleration** — Intel Iris Plus Graphics 655, QE/CI, Metal, with external displays kept at their native modes.
 - ✅ **Native-feeling networking** — Intel Ethernet + Intel Wi-Fi (AirportItlwm) + Bluetooth.
 - ✅ **Clean, minimal, documented config** — every patch has a reason. No mystery kexts, no "shotgun" fixes.
@@ -91,7 +91,7 @@ The older, more conservative fix disables monitor audio entirely: remove `hda-gf
 | VirtualSMC | 1.3.8 | SMC emulation |
 | SMCProcessor | 1.3.8 | CPU sensors |
 | SMCSuperIO | 1.3.8 | Fan/IO sensors |
-| AppleALC | 1.9.8 | Audio (ALC235 analog), patched with NUC8 wake verbs |
+| AppleALC | 1.9.8 | Audio (ALC235 analog) |
 | WhateverGreen | 1.7.1 | Graphics / framebuffer |
 | AirportItlwm | 2.4.0 | Intel Wi-Fi |
 | IntelBluetoothFirmware | 2.5.0 | Intel Bluetooth |
@@ -136,6 +136,8 @@ The older, more conservative fix disables monitor audio entirely: remove `hda-gf
 
 ## Validation
 
+**2026-12-03 — regression found and reverted.** A temporary AppleALC wake-verb patch (added to address headphone hum after wake) reintroduced the historical `AppleHDA` / `DspFuncLib` panic at ~13.6 s into boot. Two panic reports were logged the same day. The patch has been reverted, returning the repo to the 20-day-stable build below. Verbose boot was already off and is unrelated — `-v` only suppresses boot text, it does not prevent panics.
+
 **2026-12-01 — 20 days of daily use, zero kernel panics.** This is the configuration shipped here: `hda-gfx = onboard-1` on the IGPU and HDEF, `alcdelay=3000`, `igfxonln=1`, no verbose/debug flags. Both the 3.5 mm jack and DisplayPort audio stayed available throughout. No new panic report was collected in that window.
 
 Earlier history, kept for honesty: an intermediate build with `No-hda-gfx` (monitor audio off) was also panic-free but cost DisplayPort audio; the current build keeps both audio paths and has held up longer. If a future cold boot regresses, the fallback is documented in [Known issues](#known-issues).
@@ -158,9 +160,9 @@ Rollback: delete the `DisplayVendorID-*/DisplayProductID-*` folder created under
 
 An unused Realtek RTL8811CU USB Wi-Fi dongle (`0bda:c811`) caused repeated short wake cycles (~13 s / ~45 s) instead of sleep. Unplugging it fixed sleep completely. No `pmset` changes were needed — the stock power settings were kept.
 
-**3. Hum/crackle from the headphone jack after wake**
+**3. Hum/crackle from the headphone jack after wake — unresolved**
 
-The ALC235 `layout-id 8` entry sets `WakeVerbReinit = true`, but older AppleALC resources shipped with an empty `WakeConfigData`. After sleep, the combo-jack COEF registers and headphone EAPD could be left in a bad state, producing hum/crackle — and with a TRRS headset, phase-cancelled vocals or L/R crosstalk. This EFI patches AppleALC's `HDAConfigDefault` entry with the verified CTIA COEF + EAPD wake verbs, so the codec is reinitialised on every wake. No extra kext or background daemon is needed. Reboot once after updating the EFI to load the patched kext.
+The ALC235 `layout-id 8` entry sets `WakeVerbReinit = true` but ships with an empty `WakeConfigData`, so the combo-jack COEF registers and headphone EAPD can be left in a bad state after sleep. A wake-verb patch was tried on 2026-12-03 and reproduced the `AppleHDA` / `DspFuncLib` boot panic, so it was reverted. Stability takes priority over that audio fix. If boot panics ever return on the shipped build, use the older `No-hda-gfx` fallback in [The panic fix](#the-panic-fix).
 
 **4. Boot-time TRIM is intentionally disabled**
 
@@ -176,7 +178,7 @@ Every shutdown on the donor machine writes a `shutdown_stall` report. Decoding i
 
 - **Pink screen after Linux → macOS reboot:** reconnect the display or cold-boot. If it repeats, use an RGB-only EDID override that preserves the EDID extension block; do not run unmodified `ForceRGB` / `patch-edid.rb`, which strips high-refresh modes.
 - **Sleep wakes every ~13 s / ~45 s:** unplug the unused RTL8811CU USB Wi-Fi dongle. Do not mask it with `pmset` changes.
-- **Hum/crackle from the headphone jack after wake:** make sure the patched `AppleALC.kext` from this repo is installed, then reboot once. It now carries the CTIA COEF + EAPD wake verbs for `layout-id 8`.
+- **Hum/crackle from the headphone jack after wake:** known ALC235 wake-state issue; an attempted wake-verb patch was reverted because it caused boot panics. Report whether your plug is 3-pole or 4-pole TRRS. If boot panics return, use the `No-hda-gfx` fallback in [The panic fix](#the-panic-fix).
 - **No HDMI/DP audio:** check that `hda-gfx = onboard-1` is present on both the IGPU and HDEF and that `alcdelay=3000` is in the boot args. The older fallback disables monitor audio entirely.
 - **Boot panic in AppleHDA/AppleALC:** see [The panic fix](#the-panic-fix); remove `no-controller-inject`, keep `hda-gfx`, and keep `alcdelay=3000`.
 - **iServices not working:** generate your own SMBIOS; the placeholders here are intentionally fake.

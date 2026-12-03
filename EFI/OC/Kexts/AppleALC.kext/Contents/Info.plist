@@ -1692,8 +1692,8 @@
 					<integer>283902517</integer>
 					<key>ConfigData</key>
 					<data>
-					ASccIAEnHQEBJx6mAScfkAGXHDABlx6nAZcfAAIF
-					AEUCBNSJAgUAGwIEDCsFdQADBXSOpgGXByQCFwwC
+					ASccIAEnHQEBJx6mAScfkAGXHDABlx6nAZcf
+					AA==
 					</data>
 					<key>FuncGroup</key>
 					<integer>1</integer>
@@ -1701,7 +1701,6 @@
 					<integer>8</integer>
 					<key>WakeConfigData</key>
 					<data>
-					AgUARQIE1IkCBQAbAgQMKwV1AAMFdI6mAZcHJAIXDAI=
 					</data>
 					<key>WakeVerbReinit</key>
 					<true/>
